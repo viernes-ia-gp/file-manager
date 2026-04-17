@@ -202,6 +202,176 @@ app.delete('/api/delete', authenticateToken, (req, res) => {
   }
 });
 
+// Rename file/folder
+app.post('/api/rename', authenticateToken, (req, res) => {
+  const { path, newName } = req.body;
+  const safePath = getSafePath(path);
+  
+  if (!safePath || !newName) {
+    return res.status(400).json({ error: 'Invalid path or name' });
+  }
+  
+  const oldFullPath = safePath;
+  const parentDir = join(safePath, '..');
+  const newFullPath = join(parentDir, newName);
+  
+  if (!newFullPath.startsWith(ROOT_DIR)) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  
+  if (!existsSync(oldFullPath)) {
+    return res.status(404).json({ error: 'Item not found' });
+  }
+  
+  if (existsSync(newFullPath)) {
+    return res.status(400).json({ error: 'An item with that name already exists' });
+  }
+  
+  try {
+    renameSync(oldFullPath, newFullPath);
+    res.json({ success: true, newPath: relative(ROOT_DIR, newFullPath) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Copy file/folder
+app.post('/api/copy', authenticateToken, (req, res) => {
+  const { sourcePath, destPath } = req.body;
+  const safeSource = getSafePath(sourcePath);
+  const safeDest = getSafePath(destPath);
+  
+  if (!safeSource || !safeDest) {
+    return res.status(400).json({ error: 'Invalid path' });
+  }
+  
+  if (!existsSync(safeSource)) {
+    return res.status(404).json({ error: 'Source not found' });
+  }
+  
+  const stats = statSync(safeSource);
+  const itemName = safeSource.split('/').pop();
+  const destFullPath = join(safeDest, itemName);
+  
+  if (!destFullPath.startsWith(ROOT_DIR)) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  
+  try {
+    if (stats.isDirectory()) {
+      // Recursive copy for directories
+      const copyDir = (src, dst) => {
+        mkdirSync(dst, { recursive: true });
+        const entries = readdirSync(src);
+        for (const entry of entries) {
+          const srcPath = join(src, entry);
+          const dstPath = join(dst, entry);
+          const entryStats = statSync(srcPath);
+          if (entryStats.isDirectory()) {
+            copyDir(srcPath, dstPath);
+          } else {
+            copyFile(srcPath, dstPath);
+          }
+        }
+      };
+      const copyFile = (src, dst) => {
+        const srcData = readFileSync(src);
+        writeFileSync(dst, srcData);
+      };
+      copyDir(safeSource, destFullPath);
+    } else {
+      const data = readFileSync(safeSource);
+      writeFileSync(destFullPath, data);
+    }
+    res.json({ success: true, destPath: relative(ROOT_DIR, destFullPath) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Move file/folder
+app.post('/api/move', authenticateToken, (req, res) => {
+  const { sourcePath, destPath } = req.body;
+  const safeSource = getSafePath(sourcePath);
+  const safeDest = getSafePath(destPath);
+  
+  if (!safeSource || !safeDest) {
+    return res.status(400).json({ error: 'Invalid path' });
+  }
+  
+  if (!existsSync(safeSource)) {
+    return res.status(404).json({ error: 'Source not found' });
+  }
+  
+  const stats = statSync(safeSource);
+  const itemName = safeSource.split('/').pop();
+  const destFullPath = join(safeDest, itemName);
+  
+  if (!destFullPath.startsWith(ROOT_DIR)) {
+    return res.status(403).json({ error: 'Access denied' });
+  }
+  
+  try {
+    renameSync(safeSource, destFullPath);
+    res.json({ success: true, destPath: relative(ROOT_DIR, destFullPath) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Create backup (copy with suffix)
+app.post('/api/backup', authenticateToken, (req, res) => {
+  const { path } = req.body;
+  const safePath = getSafePath(path);
+  
+  if (!safePath) {
+    return res.status(400).json({ error: 'Invalid path' });
+  }
+  
+  if (!existsSync(safePath)) {
+    return res.status(404).json({ error: 'Item not found' });
+  }
+  
+  const stats = statSync(safePath);
+  const parentDir = join(safePath, '..');
+  const itemName = safePath.split('/').pop();
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupName = stats.isDirectory() 
+    ? `${itemName}_backup_${timestamp}`
+    : `${itemName.split('.')[0]}_backup_${timestamp}.${itemName.split('.').pop()}`;
+  const backupPath = join(parentDir, backupName);
+  
+  try {
+    if (stats.isDirectory()) {
+      const copyDir = (src, dst) => {
+        mkdirSync(dst, { recursive: true });
+        const entries = readdirSync(src);
+        for (const entry of entries) {
+          const srcPath = join(src, entry);
+          const dstPath = join(dst, entry);
+          const entryStats = statSync(srcPath);
+          if (entryStats.isDirectory()) {
+            copyDir(srcPath, dstPath);
+          } else {
+            copyFile(srcPath, dstPath);
+          }
+        }
+      };
+      const copyFile = (src, dst) => {
+        const srcData = readFileSync(src);
+        writeFileSync(dst, srcData);
+      };
+      copyDir(safePath, backupPath);
+    } else {
+      const data = readFileSync(safePath);
+      writeFileSync(backupPath, data);
+    }
+    res.json({ success: true, backupPath: relative(ROOT_DIR, backupPath) });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Serve static files from React build
 app.use(express.static(join(__dirname, 'client/dist')));
 

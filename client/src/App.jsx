@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react'
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom'
 import axios from 'axios'
-import { Upload, FolderPlus, Trash2, Download, Copy, MoreVertical, LogOut, File, Folder } from 'lucide-react'
+import { Upload, FolderPlus, Trash2, Download, Copy, MoreVertical, LogOut, File, Folder, RefreshCw } from 'lucide-react'
 
 const API_URL = import.meta.env.VITE_API_URL || ''
 
@@ -153,6 +153,14 @@ function Dashboard() {
   const [notification, setNotification] = useState(null)
   const [newFolderName, setNewFolderName] = useState('')
   const [showNewFolder, setShowNewFolder] = useState(false)
+  const [showRename, setShowRename] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [itemToRename, setItemToRename] = useState(null)
+  const [showCopy, setShowCopy] = useState(false)
+  const [itemToCopy, setItemToCopy] = useState(null)
+  const [showMove, setShowMove] = useState(false)
+  const [itemToMove, setItemToMove] = useState(null)
+  const [destPath, setDestPath] = useState('')
   const navigate = useNavigate()
 
   const token = localStorage.getItem('token')
@@ -297,6 +305,103 @@ function Dashboard() {
     setCurrentPath(parts.length ? '/' + parts.join('/') : '/')
   }
 
+  const handleRename = (item) => {
+    setItemToRename(item)
+    setNewName(item.name)
+    setShowRename(true)
+    setMenuOpen(null)
+  }
+
+  const handleRenameSubmit = async () => {
+    if (!newName.trim() || !itemToRename) return
+    const itemPath = currentPath === '/' ? `/${itemToRename.name}` : `${currentPath}/${itemToRename.name}`
+    try {
+      await axios.post(`${API_URL}/api/rename`, {
+        path: itemPath,
+        newName: newName
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      showNotification('Renombrado exitosamente', 'success')
+      setShowRename(false)
+      setItemToRename(null)
+      setNewName('')
+      fetchFiles()
+    } catch (err) {
+      showNotification(err.response?.data?.error || 'Error al renombrar', 'error')
+    }
+  }
+
+  const handleCopy = (item) => {
+    setItemToCopy(item)
+    setDestPath(currentPath)
+    setShowCopy(true)
+    setMenuOpen(null)
+  }
+
+  const handleCopySubmit = async () => {
+    if (!itemToCopy || !destPath) return
+    const sourcePath = currentPath === '/' ? `/${itemToCopy.name}` : `${currentPath}/${itemToCopy.name}`
+    try {
+      await axios.post(`${API_URL}/api/copy`, {
+        sourcePath: sourcePath,
+        destPath: destPath
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      showNotification('Copiado exitosamente', 'success')
+      setShowCopy(false)
+      setItemToCopy(null)
+      setDestPath('')
+      fetchFiles()
+    } catch (err) {
+      showNotification(err.response?.data?.error || 'Error al copiar', 'error')
+    }
+  }
+
+  const handleMove = (item) => {
+    setItemToMove(item)
+    setDestPath(currentPath)
+    setShowMove(true)
+    setMenuOpen(null)
+  }
+
+  const handleMoveSubmit = async () => {
+    if (!itemToMove || !destPath) return
+    const sourcePath = currentPath === '/' ? `/${itemToMove.name}` : `${currentPath}/${itemToMove.name}`
+    try {
+      await axios.post(`${API_URL}/api/move`, {
+        sourcePath: sourcePath,
+        destPath: destPath
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      showNotification('Movido exitosamente', 'success')
+      setShowMove(false)
+      setItemToMove(null)
+      setDestPath('')
+      fetchFiles()
+    } catch (err) {
+      showNotification(err.response?.data?.error || 'Error al mover', 'error')
+    }
+  }
+
+  const handleBackup = async (item) => {
+    const itemPath = currentPath === '/' ? `/${item.name}` : `${currentPath}/${item.name}`
+    try {
+      await axios.post(`${API_URL}/api/backup`, {
+        path: itemPath
+      }, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+      showNotification('Backup creado exitosamente', 'success')
+      setMenuOpen(null)
+      fetchFiles()
+    } catch (err) {
+      showNotification(err.response?.data?.error || 'Error al crear backup', 'error')
+    }
+  }
+
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-100">
@@ -315,9 +420,16 @@ function Dashboard() {
             <button
               onClick={navigateUp}
               disabled={currentPath === '/'}
-              className="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300 disabled:opacity-50"
+              className="px-3 py-1 bg-gray-200 rounded hover:bg-gray-300 disabled:opacity-50 flex items-center"
             >
-              ⬆️ Subir
+              ⬅️ Atrás
+            </button>
+            <button
+              onClick={fetchFiles}
+              className="px-3 py-1 bg-blue-100 text-blue-600 rounded hover:bg-blue-200 flex items-center"
+              title="Refrescar"
+            >
+              <RefreshCw size={18} className={loading ? 'animate-spin' : ''} />
             </button>
             <span className="text-gray-600 font-mono text-sm">{currentPath}</span>
           </div>
@@ -393,24 +505,31 @@ function Dashboard() {
               <div
                 key={item.name}
                 className="bg-white rounded-xl shadow p-4 relative group hover:shadow-lg transition"
+                onDoubleClick={() => item.isDirectory && navigateToFolder(item.name)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setMenuOpen(item.name);
+                }}
+                style={{ cursor: item.isDirectory ? 'pointer' : 'default' }}
               >
-                <div className="flex items-start justify-between">
-                  <div className="flex items-center space-x-3 flex-1">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center space-x-3 min-w-0 flex-1">
                     {item.isDirectory ? (
                       <Folder className="text-yellow-500 flex-shrink-0" size={32} />
                     ) : (
                       <File className="text-blue-500 flex-shrink-0" size={32} />
                     )}
-                    <div className="flex-1 min-w-0">
-                      <p className="font-medium text-gray-800 truncate">{item.name}</p>
-                      <p className="text-xs text-gray-500">
-                        {item.isDirectory ? 'Carpeta' : `${(item.size / 1024).toFixed(2)} KB`}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-gray-800 truncate" title={item.name}>{item.name}</p>
+                      <p className="text-xs text-gray-500 truncate">
+                        {item.isDirectory ? 'Carpeta (doble click para abrir)' : `${(item.size / 1024).toFixed(2)} KB`}
                       </p>
                     </div>
                   </div>
                   <button
                     onClick={() => setMenuOpen(menuOpen === item.name ? null : item.name)}
-                    className="p-1 hover:bg-gray-100 rounded"
+                    className="p-1 hover:bg-gray-100 rounded flex-shrink-0"
                   >
                     <MoreVertical size={20} className="text-gray-500" />
                   </button>
@@ -452,6 +571,34 @@ function Dashboard() {
                       Copiar ruta relativa
                     </button>
                     <button
+                      onClick={() => handleRename(item)}
+                      className="w-full px-4 py-2 text-left hover:bg-gray-100 flex items-center"
+                    >
+                      <Copy size={16} className="mr-2" />
+                      Renombrar
+                    </button>
+                    <button
+                      onClick={() => handleCopy(item)}
+                      className="w-full px-4 py-2 text-left hover:bg-gray-100 flex items-center"
+                    >
+                      <Copy size={16} className="mr-2" />
+                      Copiar a...
+                    </button>
+                    <button
+                      onClick={() => handleMove(item)}
+                      className="w-full px-4 py-2 text-left hover:bg-gray-100 flex items-center"
+                    >
+                      <Folder size={16} className="mr-2" />
+                      Mover a...
+                    </button>
+                    <button
+                      onClick={() => handleBackup(item)}
+                      className="w-full px-4 py-2 text-left hover:bg-gray-100 flex items-center"
+                    >
+                      <Copy size={16} className="mr-2" />
+                      Crear backup
+                    </button>
+                    <button
                       onClick={() => handleDelete(item)}
                       className="w-full px-4 py-2 text-left hover:bg-red-50 text-red-600 flex items-center"
                     >
@@ -465,6 +612,81 @@ function Dashboard() {
           </div>
         )}
       </div>
+
+      {/* Rename Modal */}
+      {showRename && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white p-6 rounded-xl w-full max-w-md">
+            <h2 className="text-xl font-bold mb-4">Renombrar</h2>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              className="w-full px-4 py-2 border rounded-lg mb-4"
+              autoFocus
+              onKeyDown={(e) => e.key === 'Enter' && handleRenameSubmit()}
+            />
+            <div className="flex space-x-2">
+              <button onClick={handleRenameSubmit} className="flex-1 bg-blue-600 text-white py-2 rounded-lg">
+                Renombrar
+              </button>
+              <button onClick={() => { setShowRename(false); setItemToRename(null); setNewName('') }} className="flex-1 bg-gray-300 py-2 rounded-lg">
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Copy Modal */}
+      {showCopy && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white p-6 rounded-xl w-full max-w-md">
+            <h2 className="text-xl font-bold mb-4">Copiar a carpeta</h2>
+            <p className="text-sm text-gray-600 mb-2">Carpeta actual: <code className="bg-gray-100 px-2 py-1 rounded">{currentPath}</code></p>
+            <input
+              type="text"
+              value={destPath}
+              onChange={(e) => setDestPath(e.target.value)}
+              placeholder="/ruta/de/destino"
+              className="w-full px-4 py-2 border rounded-lg mb-4"
+            />
+            <div className="flex space-x-2">
+              <button onClick={handleCopySubmit} className="flex-1 bg-blue-600 text-white py-2 rounded-lg">
+                Copiar
+              </button>
+              <button onClick={() => { setShowCopy(false); setItemToCopy(null); setDestPath('') }} className="flex-1 bg-gray-300 py-2 rounded-lg">
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Move Modal */}
+      {showMove && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white p-6 rounded-xl w-full max-w-md">
+            <h2 className="text-xl font-bold mb-4">Mover a carpeta</h2>
+            <p className="text-sm text-gray-600 mb-2">Carpeta actual: <code className="bg-gray-100 px-2 py-1 rounded">{currentPath}</code></p>
+            <input
+              type="text"
+              value={destPath}
+              onChange={(e) => setDestPath(e.target.value)}
+              placeholder="/ruta/de/destino"
+              className="w-full px-4 py-2 border rounded-lg mb-4"
+            />
+            <div className="flex space-x-2">
+              <button onClick={handleMoveSubmit} className="flex-1 bg-blue-600 text-white py-2 rounded-lg">
+                Mover
+              </button>
+              <button onClick={() => { setShowMove(false); setItemToMove(null); setDestPath('') }} className="flex-1 bg-gray-300 py-2 rounded-lg">
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Click outside to close menu */}
       {menuOpen && (
